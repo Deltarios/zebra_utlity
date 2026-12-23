@@ -1,6 +1,6 @@
 name: zebrautility
 description: A flutter plugin for working with zebra printers
-version: 0.0.47
+version: 0.0.48
 homepage:
 repository: https://github.com/MythiCode/zebra_utlity
 environment:

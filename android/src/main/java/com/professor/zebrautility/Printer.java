@@ -688,6 +688,31 @@ public class Printer implements MethodChannel.MethodCallHandler {
                 .append(text).append("^FS");
     }
 
+    // Positioned Code 128 field. ^BY is in absolute dots and does not scale to
+    // the paper. Even-length digit codes use automatic mode (two digits per
+    // symbol), which fits bars of 2+ dots; 1-dot bars are too thin for many
+    // scanners. Wide paper takes 3-dot bars when they fit and centers them.
+    // Other codes stay in the default mode, 1 dot on narrow paper.
+    private String barcodeField(String barcode, int width, boolean thick, int y) {
+        boolean wide = width >= 480;
+        int x = 20;
+        int by = (thick && wide) ? 3 : (wide ? 2 : 1);
+        String mode = "";
+        if (barcode.matches("(\\d\\d)+")) {
+            int modules = 11 * (barcode.length() / 2 + 2) + 13;
+            int pairedBy = (wide && 40 + 3 * modules <= width) ? 3 : 2;
+            if (20 + pairedBy * modules <= width) {
+                by = pairedBy;
+                mode = ",A";
+                if (wide) {
+                    x = (width - by * modules) / 2;
+                }
+            }
+        }
+        return "^FO" + x + "," + y + "^BY" + by + "^BCN,110,Y,N,N" + mode
+                + "^FD" + barcode + "^FS";
+    }
+
     private void convertBase64ImageToZPLString(String data, int rotation, MethodChannel.Result result) {
         try {
             byte[] decodedString = Base64.decode(data, Base64.DEFAULT);
@@ -705,20 +730,12 @@ public class Printer implements MethodChannel.MethodCallHandler {
         } else if (call.method.equals("printBarcode")) {
             String barcode = call.argument("Data").toString().trim();
             ensureZplLanguage();
-            // Thick=true -> barras gruesas (BY3, opción 1). Por defecto BY2
-            // (opción 2). Mismo ZPL probado en campo: ^POI, ^FO20,30, ^BCN,110.
             Object thickArg = call.argument("Thick");
             boolean thick = thickArg != null && (Boolean) thickArg;
             int width = resolvePrintWidthDots();
-            // Module width (^BY) is in absolute dots and does not scale to paper.
-            // On narrow paper (ZQ310, 2"/384) BY2 reaches the printable edge and
-            // long codes get clipped; BY1 halves the width so it fits. Wide paper
-            // (ZQ320, 3"/576) keeps BY2, or BY3 when thick.
-            int by = (thick && width >= 480) ? 3 : (width < 480 ? 1 : 2);
-            String zpl = "^XA^POI^PW" + width + "^LL176^FO20,10^BY" + by
-                    + "^BCN,110,Y,N,N^FD" + barcode + "^FS^XZ";
-            Log.d("ZebraPrinter",
-                    "printBarcode by=" + by + " width=" + width + " zpl=" + zpl);
+            String zpl = "^XA^POI^PW" + width + "^LL176"
+                    + barcodeField(barcode, width, thick, 10) + "^XZ";
+            Log.d("ZebraPrinter", "printBarcode width=" + width + " zpl=" + zpl);
             printAsync(zpl, result);
         } else if (call.method.equals("printBarcodeWithFooter")) {
             // Barcode + copia opcional + footer en un solo label ZPL: al
@@ -731,8 +748,6 @@ public class Printer implements MethodChannel.MethodCallHandler {
             boolean thick = thickArg != null && (Boolean) thickArg;
             ensureZplLanguage();
             int width = resolvePrintWidthDots();
-            // Same as printBarcode: BY1 on narrow paper (<480) to avoid clipping.
-            int by = (thick && width >= 480) ? 3 : (width < 480 ? 1 : 2);
 
             StringBuilder body = new StringBuilder();
             int y = 10;
@@ -740,8 +755,7 @@ public class Printer implements MethodChannel.MethodCallHandler {
                 appendCenteredLine(body, width, y, copyLabel);
                 y += 40;
             }
-            body.append("^FO20,").append(y).append("^BY").append(by)
-                    .append("^BCN,110,Y,N,N^FD").append(barcode).append("^FS");
+            body.append(barcodeField(barcode, width, thick, y));
             y += 150;
             if (footer != null) {
                 for (String line : footer) {
